@@ -1,0 +1,51 @@
+name: Build Go code
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions: {}
+
+# a superseded push or PR update has nothing worth finishing
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+
+      - run: gofmt -d .
+
+      - run: go build ./...
+
+      - run: go test ./...
+
+      - run: go mod tidy -diff
+
+      - run: go mod tidy -diff
+        working-directory: tools
+
+      - run: go generate ./...
+
+      - name: Check for uncommitted changes
+        run: git diff --exit-code --patch HEAD --
