@@ -928,11 +928,11 @@ func RetrievePullRequestAndComments(ctx context.Context, client *github.Client, 
 	var q struct {
 		Repository struct {
 			PullRequest struct {
-				Title    githubv4.String
-				URL      githubv4.URI
-				State    githubv4.String
-				IsDraft  githubv4.Boolean
-				Author   *struct {
+				Title   githubv4.String
+				URL     githubv4.URI
+				State   githubv4.String
+				IsDraft githubv4.Boolean
+				Author  *struct {
 					Typename string `graphql:"__typename"`
 					Login    githubv4.String
 				}
@@ -983,14 +983,14 @@ func RetrievePullRequestAndComments(ctx context.Context, client *github.Client, 
 	}
 
 	pr := db.InsertPullRequestParams{
-		Number:      number,
-		Title:       string(q.Repository.PullRequest.Title),
-		Url:         q.Repository.PullRequest.URL.String(),
-		State:       string(q.Repository.PullRequest.State),
-		CreatedAt:   q.Repository.PullRequest.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:   q.Repository.PullRequest.UpdatedAt.Format(time.RFC3339),
-		Author:      author,
-		Labels:      []byte("[]"),
+		Number:    number,
+		Title:     string(q.Repository.PullRequest.Title),
+		Url:       q.Repository.PullRequest.URL.String(),
+		State:     string(q.Repository.PullRequest.State),
+		CreatedAt: q.Repository.PullRequest.CreatedAt.Format(time.RFC3339),
+		UpdatedAt: q.Repository.PullRequest.UpdatedAt.Format(time.RFC3339),
+		Author:    author,
+		Labels:    []byte("[]"),
 		Body: sql.NullString{
 			String: string(q.Repository.PullRequest.Body),
 			Valid:  true,
