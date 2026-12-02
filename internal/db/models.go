@@ -17,6 +17,12 @@ type Category struct {
 	UpdatedAt    string
 }
 
+type Collaborator struct {
+	Login  string
+	Role   string
+	Active int64
+}
+
 type Discussion struct {
 	Number         int64
 	Title          string

@@ -14,6 +14,8 @@ As its heart, this project produces an SQLite database that provides access to a
 
 This can then be presented and/or searched in ways independent to the GitHub Web UI and APIs, and provides a fully offline interaction model after-the-fact.
 
+The `collaborators` table lists the people associated with the project (maintainers and Triage+, with those who have since moved on marked as no longer `active`), so activity from them can be told apart from everyone else's. It's populated from [`internal/db/collaborators.sql`](internal/db/collaborators.sql) whenever the database is initialised/migrated, so to add someone, add a row there.
+
 ### Evidence.dev dashboard
 
 A visualisation layer for the SQLite database, providing a mix of tabular and more appropriate visualisations of the common data points in the project.
