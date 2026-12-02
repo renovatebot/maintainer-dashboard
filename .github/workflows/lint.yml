@@ -1,0 +1,39 @@
+name: lint
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions: {}
+
+# a superseded push or PR update has nothing worth finishing
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # check out the workflows being audited
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Audit the workflows
+        uses: zizmorcore/zizmor-action@v0.9.2
+        with:
+          # 1.33.1+ accepts tag refs covered by `actions.lock`
+          version: 1.33.1
+          # the strictest persona, as there's very little here and we'd rather
+          # justify a finding than not hear about it
+          persona: auditor
+          # annotate the run rather than uploading to the security tab, as the
+          # latter would need `security-events: write`
+          advanced-security: false
+          annotations: true
