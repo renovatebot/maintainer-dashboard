@@ -170,3 +170,12 @@ create table if not exists pull_request_review_comments (
     -- NOTE: NULL for top-level review comments (not replies)
     reply_to text
 );
+
+-- The people associated with the Renovate project, so we can tell activity from
+-- someone with a connection to the project from that of everyone else
+create table if not exists collaborators (
+    login text primary key,
+    role text check(role in ('maintainer', 'triage')) not null,
+    -- 0 for those who have since moved on from the project
+    active integer not null default 1 check(active in (0, 1))
+);
