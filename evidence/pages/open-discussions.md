@@ -552,9 +552,27 @@ order by
 
 <DataTable data={needs_maintainer_input} />
 
-## Awaiting `@jamietanna`'s reply
+## Awaiting a collaborator's reply
 
-```sql awaiting_my_reply
+```sql active_collaborators
+select
+    login
+from
+    collaborators
+where
+    active = 1
+order by
+    lower(login) asc
+```
+
+<Dropdown
+name=collaborator
+data={active_collaborators}
+value=login
+defaultValue="jamietanna"
+/>
+
+```sql awaiting_reply
 -- Co-authored-by: Claude Sonnet 5 (Claude Code)
 with my_last_comment as (
     select
@@ -563,7 +581,7 @@ with my_last_comment as (
     from
         discussion_comments
     where
-        author = 'jamietanna'
+        author = '${inputs.collaborator.value}'
     group by
         discussion_number
 ),
@@ -581,7 +599,7 @@ replies_after_me as (
         discussion_comments
         inner join my_last_comment on my_last_comment.discussion_number = discussion_comments.discussion_number
     where
-        discussion_comments.author != 'jamietanna'
+        discussion_comments.author != '${inputs.collaborator.value}'
         and discussion_comments.created_at > my_last_comment.my_last_at
 )
 select
@@ -608,4 +626,4 @@ order by
     replies_after_me.created_at desc
 ```
 
-<DataTable data={awaiting_my_reply} title="Open discussions I replied to, where someone has replied since" />
+<DataTable data={awaiting_reply} title={"Open discussions " + inputs.collaborator.value + " replied to, where someone has replied since"} />
