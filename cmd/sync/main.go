@@ -121,29 +121,10 @@ func main() {
 					break
 				}
 
-				// Get next available client for each discussion fetch
-				clientPair = clientPool.GetNextAvailableClient(ctx)
-				d, comments, err := github.RetrieveDiscussionAndComments(ctx, clientPair.RestClient, clientPair.GqlClient, "renovatebot", "renovate", discussion.Number)
-				if err != nil {
+				if err := syncDiscussion(ctx, queries, clientPool, discussion.Number); err != nil {
 					updateExistingDiscussionsTracker.IncrementWithError(1)
-					logger.Error(fmt.Sprintf("Failed to retrieve discussion and comments for #%d: %v", discussion.Number, err), "err", err)
+					logger.Error(err.Error(), "err", err)
 					continue
-				}
-
-				err = queries.InsertDiscussion(ctx, d)
-				if err != nil {
-					updateExistingDiscussionsTracker.IncrementWithError(1)
-					logger.Error(fmt.Sprintf("Failed to insert discussion #%d: %v", discussion.Number, err), "err", err)
-					continue
-				}
-
-				for _, comment := range comments {
-					err = queries.InsertDiscussionComment(ctx, comment)
-					if err != nil {
-						updateExistingDiscussionsTracker.IncrementWithError(1)
-						logger.Error(fmt.Sprintf("Failed to insert comment for discussion #%d: %v", discussion.Number, err), "err", err)
-						continue
-					}
 				}
 
 				updateExistingDiscussionsTracker.Increment(1)
@@ -210,28 +191,10 @@ func main() {
 					break
 				}
 
-				clientPair = clientPool.GetNextAvailableClient(ctx)
-				i, comments, err := github.RetrieveIssueAndComments(ctx, clientPair.RestClient, clientPair.GqlClient, "renovatebot", "renovate", issue.Number)
-				if err != nil {
+				if err := syncIssue(ctx, queries, clientPool, issue.Number); err != nil {
 					updateExistingIssuesTracker.IncrementWithError(1)
-					logger.Error(fmt.Sprintf("Failed to retrieve issue and comments for #%d: %v", issue.Number, err), "err", err)
+					logger.Error(err.Error(), "err", err)
 					continue
-				}
-
-				err = queries.InsertIssue(ctx, i)
-				if err != nil {
-					updateExistingIssuesTracker.IncrementWithError(1)
-					logger.Error(fmt.Sprintf("Failed to insert issue #%d: %v", issue.Number, err), "err", err)
-					continue
-				}
-
-				for _, comment := range comments {
-					err = queries.InsertIssueComment(ctx, comment)
-					if err != nil {
-						updateExistingIssuesTracker.IncrementWithError(1)
-						logger.Error(fmt.Sprintf("Failed to insert comment for issue #%d: %v", issue.Number, err), "err", err)
-						continue
-					}
 				}
 
 				updateExistingIssuesTracker.Increment(1)
@@ -451,6 +414,52 @@ func syncPullRequest(ctx context.Context, queries *db.Queries, clientPool *githu
 		err = queries.InsertPullRequestReviewComment(ctx, reviewComment)
 		if err != nil {
 			return fmt.Errorf("failed to insert review comment for pull request #%d: %w", number, err)
+		}
+	}
+
+	return nil
+}
+
+// syncDiscussion retrieves a discussion, and its comments, from GitHub and stores them in the database
+func syncDiscussion(ctx context.Context, queries *db.Queries, clientPool *github.ClientPool, number int64) error {
+	clientPair := clientPool.GetNextAvailableClient(ctx)
+	d, comments, err := github.RetrieveDiscussionAndComments(ctx, clientPair.RestClient, clientPair.GqlClient, "renovatebot", "renovate", number)
+	if err != nil {
+		return fmt.Errorf("failed to retrieve discussion and comments for #%d: %w", number, err)
+	}
+
+	err = queries.InsertDiscussion(ctx, d)
+	if err != nil {
+		return fmt.Errorf("failed to insert discussion #%d: %w", number, err)
+	}
+
+	for _, comment := range comments {
+		err = queries.InsertDiscussionComment(ctx, comment)
+		if err != nil {
+			return fmt.Errorf("failed to insert comment for discussion #%d: %w", number, err)
+		}
+	}
+
+	return nil
+}
+
+// syncIssue retrieves an issue, and its comments, from GitHub and stores them in the database
+func syncIssue(ctx context.Context, queries *db.Queries, clientPool *github.ClientPool, number int64) error {
+	clientPair := clientPool.GetNextAvailableClient(ctx)
+	i, comments, err := github.RetrieveIssueAndComments(ctx, clientPair.RestClient, clientPair.GqlClient, "renovatebot", "renovate", number)
+	if err != nil {
+		return fmt.Errorf("failed to retrieve issue and comments for #%d: %w", number, err)
+	}
+
+	err = queries.InsertIssue(ctx, i)
+	if err != nil {
+		return fmt.Errorf("failed to insert issue #%d: %w", number, err)
+	}
+
+	for _, comment := range comments {
+		err = queries.InsertIssueComment(ctx, comment)
+		if err != nil {
+			return fmt.Errorf("failed to insert comment for issue #%d: %w", number, err)
 		}
 	}
 
