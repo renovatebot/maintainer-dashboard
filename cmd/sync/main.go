@@ -62,7 +62,7 @@ func main() {
 	pw := progresswriter.New()
 
 	// failures are collected rather than aborting the run, so that every pass gets a chance to run, then reported by a non-zero exit code
-	var failedPullRequests []int64
+	var failedDiscussions, failedIssues, failedPullRequests []int64
 	listFailed := false
 
 	lastDBUpdateVal, err := queries.FindMostRecentlyUpdatedDiscussion(ctx)
@@ -106,6 +106,7 @@ func main() {
 			discussions, nextCursor, err = github.ListMostRecentlyUpdatedDiscussions(ctx, clientPair.RestClient, clientPair.GqlClient, "renovatebot", "renovate", 10, nextCursor)
 			if err != nil {
 				logger.Error(fmt.Sprintf("Failed to query discussion numbers: %v", err), "err", err)
+				listFailed = true
 				break
 			}
 
@@ -124,6 +125,7 @@ func main() {
 				if err := syncDiscussion(ctx, queries, clientPool, discussion.Number); err != nil {
 					updateExistingDiscussionsTracker.IncrementWithError(1)
 					logger.Error(err.Error(), "err", err)
+					failedDiscussions = append(failedDiscussions, discussion.Number)
 					continue
 				}
 
@@ -177,6 +179,7 @@ func main() {
 			issues, nextIssueCursor, err = github.ListMostRecentlyUpdatedIssues(ctx, clientPair.RestClient, clientPair.GqlClient, "renovatebot", "renovate", 10, nextIssueCursor)
 			if err != nil {
 				logger.Error(fmt.Sprintf("Failed to query issue numbers: %v", err), "err", err)
+				listFailed = true
 				break
 			}
 
@@ -194,6 +197,7 @@ func main() {
 				if err := syncIssue(ctx, queries, clientPool, issue.Number); err != nil {
 					updateExistingIssuesTracker.IncrementWithError(1)
 					logger.Error(err.Error(), "err", err)
+					failedIssues = append(failedIssues, issue.Number)
 					continue
 				}
 
@@ -280,14 +284,20 @@ func main() {
 		updateExistingPRsTracker.MarkAsDone()
 	}
 
-	// a pull request that failed once is often fine on a second attempt, i.e. a transient GitHub error
-	var stillFailing []int64
-	for _, number := range failedPullRequests {
-		if err := syncPullRequest(ctx, queries, clientPool, number); err != nil {
-			logger.Error(err.Error(), "err", err)
-			stillFailing = append(stillFailing, number)
+	// something that failed once is often fine on a second attempt, i.e. a transient GitHub error
+	retry := func(numbers []int64, sync func(context.Context, *db.Queries, *github.ClientPool, int64) error) []int64 {
+		var stillFailing []int64
+		for _, number := range numbers {
+			if err := sync(ctx, queries, clientPool, number); err != nil {
+				logger.Error(err.Error(), "err", err)
+				stillFailing = append(stillFailing, number)
+			}
 		}
+		return stillFailing
 	}
+	stillFailingDiscussions := retry(failedDiscussions, syncDiscussion)
+	stillFailingIssues := retry(failedIssues, syncIssue)
+	stillFailingPullRequests := retry(failedPullRequests, syncPullRequest)
 
 	// reconciling is independent of the incremental sync, so runs regardless of how that went
 	clientPair = clientPool.GetNextAvailableClient(ctx)
@@ -296,10 +306,10 @@ func main() {
 		logger.Error(fmt.Sprintf("Failed to reconcile pull requests: %v", err), "err", err)
 		listFailed = true
 	}
-	stillFailing = append(stillFailing, reconcileFailed...)
+	stillFailingPullRequests = append(stillFailingPullRequests, reconcileFailed...)
 
-	if listFailed || len(stillFailing) > 0 {
-		logger.Error("Failed to sync all pull requests", "failedPullRequests", stillFailing, "listFailed", listFailed)
+	if listFailed || len(stillFailingDiscussions) > 0 || len(stillFailingIssues) > 0 || len(stillFailingPullRequests) > 0 {
+		logger.Error("Failed to sync everything", "failedDiscussions", stillFailingDiscussions, "failedIssues", stillFailingIssues, "failedPullRequests", stillFailingPullRequests, "listFailed", listFailed)
 		os.Exit(1)
 	}
 }
