@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -884,6 +885,48 @@ type MostRecentlyUpdatedPullRequest struct {
 	UpdatedAt time.Time
 }
 
+// ErrNotFound is returned when a resource no longer exists on GitHub
+var ErrNotFound = errors.New("not found")
+
+// ListOpenPullRequestNumbers returns the number of every open pull request, including drafts
+func ListOpenPullRequestNumbers(ctx context.Context, gqlClient *githubv4.Client, org, repo string) ([]int64, error) {
+	var q struct {
+		Repository struct {
+			PullRequests struct {
+				PageInfo struct {
+					EndCursor   githubv4.String
+					HasNextPage githubv4.Boolean
+				}
+				Nodes []struct {
+					Number int64
+				}
+			} `graphql:"pullRequests(first: 100, states: [OPEN], after: $cursor)"`
+		} `graphql:"repository(owner: $owner, name: $name)"`
+	}
+
+	variables := map[string]any{
+		"owner":  githubv4.String(org),
+		"name":   githubv4.String(repo),
+		"cursor": (*githubv4.String)(nil),
+	}
+
+	var numbers []int64
+	for {
+		if err := gqlClient.Query(ctx, &q, variables); err != nil {
+			return nil, fmt.Errorf("failed to list open pull requests for %v/%v: %w", org, repo, err)
+		}
+
+		for _, node := range q.Repository.PullRequests.Nodes {
+			numbers = append(numbers, node.Number)
+		}
+
+		if !q.Repository.PullRequests.PageInfo.HasNextPage {
+			return numbers, nil
+		}
+		variables["cursor"] = githubv4.NewString(q.Repository.PullRequests.PageInfo.EndCursor)
+	}
+}
+
 func ListMostRecentlyUpdatedPullRequests(ctx context.Context, client *github.Client, gqlClient *githubv4.Client, org, repo string, mostRecent int, cursor *githubv4.String) ([]MostRecentlyUpdatedPullRequest, *githubv4.String, error) {
 	var q struct {
 		Repository struct {
@@ -926,8 +969,9 @@ func ListMostRecentlyUpdatedPullRequests(ctx context.Context, client *github.Cli
 
 func RetrievePullRequestAndComments(ctx context.Context, client *github.Client, gqlClient *githubv4.Client, org, repo string, number int64) (db.InsertPullRequestParams, []db.InsertPullRequestCommentParams, []db.InsertPullRequestReviewParams, []db.InsertPullRequestReviewCommentParams, error) {
 	var q struct {
-		Repository struct {
-			PullRequest struct {
+		Repository *struct {
+			// nil when the pull request doesn't exist, i.e. it was deleted or transferred
+			PullRequest *struct {
 				Title   githubv4.String
 				URL     githubv4.URI
 				State   githubv4.String
@@ -966,6 +1010,9 @@ func RetrievePullRequestAndComments(ctx context.Context, client *github.Client, 
 
 	err := gqlClient.Query(ctx, &q, variables)
 	if err != nil {
+		if q.Repository != nil && q.Repository.PullRequest == nil {
+			return db.InsertPullRequestParams{}, nil, nil, nil, fmt.Errorf("%v/%v PullRequest %v: %w (%v)", org, repo, number, ErrNotFound, err)
+		}
 		return db.InsertPullRequestParams{}, nil, nil, nil, fmt.Errorf("failed to query %v/%v PullRequest %v: %w", org, repo, number, err)
 	}
 

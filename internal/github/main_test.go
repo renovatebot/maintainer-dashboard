@@ -3,6 +3,7 @@ package github_test
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -201,5 +202,70 @@ func TestRetrieveDiscussionAndComments(t *testing.T) {
 	}
 	if !reflect.DeepEqual(comments, expectedComments) {
 		t.Errorf("expected comments:\n%+v\nbut got:\n%+v", expectedComments, comments)
+	}
+}
+
+func TestListOpenPullRequestNumbers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Variables map[string]any `json:"variables"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("failed to decode request: %v", err)
+		}
+
+		var resp string
+		switch req.Variables["cursor"] {
+		case nil:
+			resp = `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":true,"endCursor":"page-2"},"nodes":[{"number":1},{"number":2}]}}}}`
+		case "page-2":
+			resp = `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":"page-3"},"nodes":[{"number":3}]}}}}`
+		default:
+			t.Errorf("unexpected cursor %v", req.Variables["cursor"])
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(resp))
+	}))
+	t.Cleanup(srv.Close)
+
+	gqlClient := githubv4.NewEnterpriseClient(srv.URL, srv.Client())
+
+	numbers, err := github.ListOpenPullRequestNumbers(t.Context(), gqlClient, "renovatebot", "renovate")
+	if err != nil {
+		t.Fatalf("failed to list open pull requests: %v", err)
+	}
+
+	if !reflect.DeepEqual(numbers, []int64{1, 2, 3}) {
+		t.Errorf("expected [1 2 3], but got %v", numbers)
+	}
+}
+
+func TestRetrievePullRequestAndComments_NotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","path":["repository","pullRequest"],"message":"Could not resolve to a PullRequest with the number of 46782."}]}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	gqlClient := githubv4.NewEnterpriseClient(srv.URL, srv.Client())
+
+	_, _, _, _, err := github.RetrievePullRequestAndComments(t.Context(), nil, gqlClient, "renovatebot", "renovate", 46782)
+	if !errors.Is(err, github.ErrNotFound) {
+		t.Errorf("expected ErrNotFound, but got %v", err)
+	}
+}
+
+func TestRetrievePullRequestAndComments_OtherErrorIsNotNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+
+	gqlClient := githubv4.NewEnterpriseClient(srv.URL, srv.Client())
+
+	_, _, _, _, err := github.RetrievePullRequestAndComments(t.Context(), nil, gqlClient, "renovatebot", "renovate", 1)
+	if err == nil || errors.Is(err, github.ErrNotFound) {
+		t.Errorf("expected a non-NotFound error, but got %v", err)
 	}
 }
