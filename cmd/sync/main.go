@@ -326,10 +326,98 @@ func main() {
 		}
 	}
 
+	// reconciling is independent of the incremental sync, so runs regardless of how that went
+	clientPair = clientPool.GetNextAvailableClient(ctx)
+	reconcileFailed, err := reconcilePullRequests(ctx, queries, sqlDB, clientPool, clientPair.GqlClient, logger)
+	if err != nil {
+		logger.Error(fmt.Sprintf("Failed to reconcile pull requests: %v", err), "err", err)
+		listFailed = true
+	}
+	stillFailing = append(stillFailing, reconcileFailed...)
+
 	if listFailed || len(stillFailing) > 0 {
 		logger.Error("Failed to sync all pull requests", "failedPullRequests", stillFailing, "listFailed", listFailed)
 		os.Exit(1)
 	}
+}
+
+// reconcilePullRequests fixes up pull requests that the database thinks are open, but GitHub doesn't.
+//
+// The incremental sync can permanently skip a pull request if it fails while newer pull requests succeed, which leaves it `OPEN` indefinitely.
+// Pull requests that are closed and have been skipped will have stale comments, reviews and labels, which is acceptable as they're no longer actionable.
+func reconcilePullRequests(ctx context.Context, queries *db.Queries, sqlDB *sql.DB, clientPool *github.ClientPool, gqlClient *githubv4.Client, logger *slog.Logger) ([]int64, error) {
+	// this must be the complete set, as comparing against a partial one would re-fetch (or worse, delete) pull requests that are still open
+	githubOpen, err := github.ListOpenPullRequestNumbers(ctx, gqlClient, "renovatebot", "renovate")
+	if err != nil {
+		return nil, err
+	}
+
+	dbOpen, err := queries.FindOpenPullRequests(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to find open pull requests in database: %w", err)
+	}
+
+	stale := pullRequestsToReconcile(dbOpen, githubOpen)
+	if len(stale) == 0 {
+		logger.Info("No pull requests to reconcile", "openOnGitHub", len(githubOpen))
+		return nil, nil
+	}
+
+	logger.Info("Reconciling pull requests that are no longer open on GitHub", "count", len(stale))
+
+	var failed []int64
+	for _, number := range stale {
+		err := syncPullRequest(ctx, queries, clientPool, number)
+		if errors.Is(err, github.ErrNotFound) {
+			logger.Warn("Pull request no longer exists on GitHub, removing it from the database", "number", number)
+			err = deletePullRequest(ctx, queries, sqlDB, number)
+		}
+		if err != nil {
+			logger.Error(err.Error(), "err", err)
+			failed = append(failed, number)
+		}
+	}
+
+	return failed, nil
+}
+
+// pullRequestsToReconcile returns the pull requests which are open in the database, but not on GitHub
+func pullRequestsToReconcile(dbOpen, githubOpen []int64) []int64 {
+	onGitHub := make(map[int64]struct{}, len(githubOpen))
+	for _, number := range githubOpen {
+		onGitHub[number] = struct{}{}
+	}
+
+	var stale []int64
+	for _, number := range dbOpen {
+		if _, ok := onGitHub[number]; !ok {
+			stale = append(stale, number)
+		}
+	}
+	return stale
+}
+
+// deletePullRequest removes a pull request and everything stored for it, as there are no foreign keys to cascade
+func deletePullRequest(ctx context.Context, queries *db.Queries, sqlDB *sql.DB, number int64) error {
+	tx, err := sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction to delete pull request #%d: %w", number, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	q := queries.WithTx(tx)
+	for _, del := range []func(context.Context, int64) error{
+		q.DeletePullRequestReviewComments,
+		q.DeletePullRequestReviews,
+		q.DeletePullRequestComments,
+		q.DeletePullRequest,
+	} {
+		if err := del(ctx, number); err != nil {
+			return fmt.Errorf("failed to delete pull request #%d: %w", number, err)
+		}
+	}
+
+	return tx.Commit()
 }
 
 // syncPullRequest retrieves a pull request, and its comments and reviews, from GitHub and stores them in the database
