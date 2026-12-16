@@ -299,46 +299,10 @@ func main() {
 					break
 				}
 
-				clientPair = clientPool.GetNextAvailableClient(ctx)
-				p, comments, reviews, reviewComments, err := github.RetrievePullRequestAndComments(ctx, clientPair.RestClient, clientPair.GqlClient, "renovatebot", "renovate", pr.Number)
-				if err != nil {
+				if err := syncPullRequest(ctx, queries, clientPool, pr.Number); err != nil {
 					updateExistingPRsTracker.IncrementWithError(1)
-					logger.Error(fmt.Sprintf("Failed to retrieve pull request #%d: %v", pr.Number, err), "err", err)
+					logger.Error(err.Error(), "err", err)
 					continue
-				}
-
-				err = queries.InsertPullRequest(ctx, p)
-				if err != nil {
-					updateExistingPRsTracker.IncrementWithError(1)
-					logger.Error(fmt.Sprintf("Failed to insert pull request #%d: %v", pr.Number, err), "err", err)
-					continue
-				}
-
-				for _, comment := range comments {
-					err = queries.InsertPullRequestComment(ctx, comment)
-					if err != nil {
-						updateExistingPRsTracker.IncrementWithError(1)
-						logger.Error(fmt.Sprintf("Failed to insert comment for pull request #%d: %v", pr.Number, err), "err", err)
-						continue
-					}
-				}
-
-				for _, review := range reviews {
-					err = queries.InsertPullRequestReview(ctx, review)
-					if err != nil {
-						updateExistingPRsTracker.IncrementWithError(1)
-						logger.Error(fmt.Sprintf("Failed to insert review for pull request #%d: %v", pr.Number, err), "err", err)
-						continue
-					}
-				}
-
-				for _, reviewComment := range reviewComments {
-					err = queries.InsertPullRequestReviewComment(ctx, reviewComment)
-					if err != nil {
-						updateExistingPRsTracker.IncrementWithError(1)
-						logger.Error(fmt.Sprintf("Failed to insert review comment for pull request #%d: %v", pr.Number, err), "err", err)
-						continue
-					}
 				}
 
 				updateExistingPRsTracker.Increment(1)
@@ -346,4 +310,41 @@ func main() {
 		}
 		updateExistingPRsTracker.MarkAsDone()
 	}
+}
+
+// syncPullRequest retrieves a pull request, and its comments and reviews, from GitHub and stores them in the database
+func syncPullRequest(ctx context.Context, queries *db.Queries, clientPool *github.ClientPool, number int64) error {
+	clientPair := clientPool.GetNextAvailableClient(ctx)
+	p, comments, reviews, reviewComments, err := github.RetrievePullRequestAndComments(ctx, clientPair.RestClient, clientPair.GqlClient, "renovatebot", "renovate", number)
+	if err != nil {
+		return fmt.Errorf("failed to retrieve pull request #%d: %w", number, err)
+	}
+
+	err = queries.InsertPullRequest(ctx, p)
+	if err != nil {
+		return fmt.Errorf("failed to insert pull request #%d: %w", number, err)
+	}
+
+	for _, comment := range comments {
+		err = queries.InsertPullRequestComment(ctx, comment)
+		if err != nil {
+			return fmt.Errorf("failed to insert comment for pull request #%d: %w", number, err)
+		}
+	}
+
+	for _, review := range reviews {
+		err = queries.InsertPullRequestReview(ctx, review)
+		if err != nil {
+			return fmt.Errorf("failed to insert review for pull request #%d: %w", number, err)
+		}
+	}
+
+	for _, reviewComment := range reviewComments {
+		err = queries.InsertPullRequestReviewComment(ctx, reviewComment)
+		if err != nil {
+			return fmt.Errorf("failed to insert review comment for pull request #%d: %w", number, err)
+		}
+	}
+
+	return nil
 }
