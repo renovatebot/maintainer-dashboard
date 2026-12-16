@@ -2,7 +2,9 @@ package db_test
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/renovatebot/maintainer-dashboard/internal/db"
@@ -108,5 +110,67 @@ func TestQueries_Discussions(t *testing.T) {
 	}
 	if title != "Updated title" {
 		t.Errorf("expected Discussion 1 to have been updated to %q, but was %q", "Updated title", title)
+	}
+}
+
+func TestQueries_DeletePullRequest(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := openMigrated(t)
+	q := db.New(sqlDB)
+
+	pr := func(number int64, state string) db.InsertPullRequestParams {
+		return db.InsertPullRequestParams{
+			Number:       number,
+			Title:        "PR",
+			Url:          "https://github.com/renovatebot/renovate/pull/1",
+			State:        state,
+			CreatedAt:    "2026-01-01T00:00:00Z",
+			UpdatedAt:    "2026-01-01T00:00:00Z",
+			Author:       "jamietanna",
+			Labels:       []byte("[]"),
+			HeadRefName:  "feature",
+			BaseRefName:  "main",
+			ChangedFiles: 1,
+		}
+	}
+
+	for _, p := range []db.InsertPullRequestParams{pr(1, "OPEN"), pr(2, "MERGED"), pr(3, "OPEN")} {
+		if err := q.InsertPullRequest(ctx, p); err != nil {
+			t.Fatalf("failed to insert PR %d: %v", p.Number, err)
+		}
+	}
+	for _, n := range []int64{1, 3} {
+		if err := q.InsertPullRequestComment(ctx, db.InsertPullRequestCommentParams{PullRequestNumber: n, ID: fmt.Sprintf("comment-%d", n), CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z", Author: "someone"}); err != nil {
+			t.Fatalf("failed to insert comment: %v", err)
+		}
+	}
+
+	open, err := q.FindOpenPullRequests(ctx)
+	if err != nil {
+		t.Fatalf("failed to find open PRs: %v", err)
+	}
+	if !reflect.DeepEqual(open, []int64{1, 3}) {
+		t.Errorf("expected open PRs [1 3], but got %v", open)
+	}
+
+	if err := q.DeletePullRequest(ctx, 1); err != nil {
+		t.Fatalf("failed to delete PR: %v", err)
+	}
+	if err := q.DeletePullRequestComments(ctx, 1); err != nil {
+		t.Fatalf("failed to delete PR comments: %v", err)
+	}
+	if err := q.DeletePullRequestReviews(ctx, 1); err != nil {
+		t.Fatalf("failed to delete PR reviews: %v", err)
+	}
+	if err := q.DeletePullRequestReviewComments(ctx, 1); err != nil {
+		t.Fatalf("failed to delete PR review comments: %v", err)
+	}
+
+	var prs, comments int
+	if err := sqlDB.QueryRow("select (select count(*) from pull_requests), (select count(*) from pull_request_comments)").Scan(&prs, &comments); err != nil {
+		t.Fatalf("failed to count rows: %v", err)
+	}
+	if prs != 2 || comments != 1 {
+		t.Errorf("expected 2 PRs and 1 comment to remain, but got %d and %d", prs, comments)
 	}
 }

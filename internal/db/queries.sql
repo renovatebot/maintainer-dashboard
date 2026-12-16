@@ -161,6 +161,34 @@ select
 from
     pull_requests;
 
+-- name: FindOpenPullRequests :many
+select
+    number
+from
+    pull_requests
+where
+    state = 'OPEN';
+
+-- name: DeletePullRequest :exec
+delete from pull_requests
+where
+    number = ?;
+
+-- name: DeletePullRequestComments :exec
+delete from pull_request_comments
+where
+    pull_request_number = ?;
+
+-- name: DeletePullRequestReviews :exec
+delete from pull_request_reviews
+where
+    pull_request_number = ?;
+
+-- name: DeletePullRequestReviewComments :exec
+delete from pull_request_review_comments
+where
+    pull_request_number = ?;
+
 -- name: FindMostRecentlyUpdatedPullRequest :one
 select
     updated_at

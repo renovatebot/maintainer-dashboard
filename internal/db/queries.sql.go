@@ -12,6 +12,50 @@ import (
 	"strings"
 )
 
+const deletePullRequest = `-- name: DeletePullRequest :exec
+delete from pull_requests
+where
+    number = ?
+`
+
+func (q *Queries) DeletePullRequest(ctx context.Context, number int64) error {
+	_, err := q.db.ExecContext(ctx, deletePullRequest, number)
+	return err
+}
+
+const deletePullRequestComments = `-- name: DeletePullRequestComments :exec
+delete from pull_request_comments
+where
+    pull_request_number = ?
+`
+
+func (q *Queries) DeletePullRequestComments(ctx context.Context, pullRequestNumber int64) error {
+	_, err := q.db.ExecContext(ctx, deletePullRequestComments, pullRequestNumber)
+	return err
+}
+
+const deletePullRequestReviewComments = `-- name: DeletePullRequestReviewComments :exec
+delete from pull_request_review_comments
+where
+    pull_request_number = ?
+`
+
+func (q *Queries) DeletePullRequestReviewComments(ctx context.Context, pullRequestNumber int64) error {
+	_, err := q.db.ExecContext(ctx, deletePullRequestReviewComments, pullRequestNumber)
+	return err
+}
+
+const deletePullRequestReviews = `-- name: DeletePullRequestReviews :exec
+delete from pull_request_reviews
+where
+    pull_request_number = ?
+`
+
+func (q *Queries) DeletePullRequestReviews(ctx context.Context, pullRequestNumber int64) error {
+	_, err := q.db.ExecContext(ctx, deletePullRequestReviews, pullRequestNumber)
+	return err
+}
+
 const findKnownDiscussions = `-- name: FindKnownDiscussions :many
 select
     number
@@ -154,6 +198,38 @@ func (q *Queries) FindMostRecentlyUpdatedPullRequest(ctx context.Context) (strin
 	var updated_at string
 	err := row.Scan(&updated_at)
 	return updated_at, err
+}
+
+const findOpenPullRequests = `-- name: FindOpenPullRequests :many
+select
+    number
+from
+    pull_requests
+where
+    state = 'OPEN'
+`
+
+func (q *Queries) FindOpenPullRequests(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, findOpenPullRequests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var number int64
+		if err := rows.Scan(&number); err != nil {
+			return nil, err
+		}
+		items = append(items, number)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const findUpdatedTimesForDiscussions = `-- name: FindUpdatedTimesForDiscussions :many
