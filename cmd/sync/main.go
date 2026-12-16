@@ -114,11 +114,6 @@ func main() {
 				continue
 			}
 
-			if nextCursor == nil {
-				finished = true
-				continue
-			}
-
 			for _, discussion := range discussions {
 				// TODO transaction
 				if discussion.UpdatedAt.Before(lastDBUpdate) {
@@ -152,6 +147,11 @@ func main() {
 				}
 
 				updateExistingDiscussionsTracker.Increment(1)
+			}
+
+			// there are no more pages, but only once we've processed the one we've just retrieved
+			if nextCursor == nil {
+				finished = true
 			}
 		}
 		updateExistingDiscussionsTracker.MarkAsDone()
@@ -204,11 +204,6 @@ func main() {
 				continue
 			}
 
-			if nextIssueCursor == nil {
-				finished = true
-				continue
-			}
-
 			for _, issue := range issues {
 				if issue.UpdatedAt.Before(lastDBIssueUpdate) {
 					finished = true
@@ -240,6 +235,11 @@ func main() {
 				}
 
 				updateExistingIssuesTracker.Increment(1)
+			}
+
+			// there are no more pages, but only once we've processed the one we've just retrieved
+			if nextIssueCursor == nil {
+				finished = true
 			}
 		}
 		updateExistingIssuesTracker.MarkAsDone()
@@ -293,11 +293,6 @@ func main() {
 				continue
 			}
 
-			if nextPRCursor == nil {
-				finished = true
-				continue
-			}
-
 			for _, pr := range prs {
 				if pr.UpdatedAt.Before(lastDBPRUpdate) {
 					finished = true
@@ -312,6 +307,11 @@ func main() {
 				}
 
 				updateExistingPRsTracker.Increment(1)
+			}
+
+			// there are no more pages, but only once we've processed the one we've just retrieved
+			if nextPRCursor == nil {
+				finished = true
 			}
 		}
 		updateExistingPRsTracker.MarkAsDone()
