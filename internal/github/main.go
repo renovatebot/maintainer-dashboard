@@ -587,6 +587,10 @@ func ListMostRecentlyUpdatedDiscussions(ctx context.Context, client *github.Clie
 		})
 	}
 
+	if !bool(q.Repository.Discussions.PageInfo.HasNextPage) {
+		return results, nil, nil
+	}
+
 	return results, &q.Repository.Discussions.PageInfo.EndCursor, nil
 }
 
@@ -660,6 +664,10 @@ func ListMostRecentlyUpdatedIssues(ctx context.Context, client *github.Client, g
 			Number:    edge.Node.Number,
 			UpdatedAt: edge.Node.UpdatedAt.Time,
 		})
+	}
+
+	if !bool(q.Repository.Issues.PageInfo.HasNextPage) {
+		return results, nil, nil
 	}
 
 	return results, &q.Repository.Issues.PageInfo.EndCursor, nil
@@ -962,6 +970,10 @@ func ListMostRecentlyUpdatedPullRequests(ctx context.Context, client *github.Cli
 			Number:    edge.Node.Number,
 			UpdatedAt: edge.Node.UpdatedAt.Time,
 		})
+	}
+
+	if !bool(q.Repository.PullRequests.PageInfo.HasNextPage) {
+		return results, nil, nil
 	}
 
 	return results, &q.Repository.PullRequests.PageInfo.EndCursor, nil

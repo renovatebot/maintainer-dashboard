@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -267,5 +268,55 @@ func TestRetrievePullRequestAndComments_OtherErrorIsNotNotFound(t *testing.T) {
 	_, _, _, _, err := github.RetrievePullRequestAndComments(t.Context(), nil, gqlClient, "renovatebot", "renovate", 1)
 	if err == nil || errors.Is(err, github.ErrNotFound) {
 		t.Errorf("expected a non-NotFound error, but got %v", err)
+	}
+}
+
+func TestListMostRecentlyUpdated_Cursor(t *testing.T) {
+	pageResponse := func(field string, hasNextPage bool) string {
+		return fmt.Sprintf(`{"data":{"repository":{%q:{"pageInfo":{"hasNextPage":%t,"endCursor":"next"},"edges":[{"node":{"number":1,"updatedAt":"2026-01-02T03:04:05Z"}}]}}}}`, field, hasNextPage)
+	}
+
+	list := map[string]func(*githubv4.Client) (int, *githubv4.String, error){
+		"discussions": func(c *githubv4.Client) (int, *githubv4.String, error) {
+			r, cursor, err := github.ListMostRecentlyUpdatedDiscussions(t.Context(), nil, c, "renovatebot", "renovate", 10, nil)
+			return len(r), cursor, err
+		},
+		"issues": func(c *githubv4.Client) (int, *githubv4.String, error) {
+			r, cursor, err := github.ListMostRecentlyUpdatedIssues(t.Context(), nil, c, "renovatebot", "renovate", 10, nil)
+			return len(r), cursor, err
+		},
+		"pullRequests": func(c *githubv4.Client) (int, *githubv4.String, error) {
+			r, cursor, err := github.ListMostRecentlyUpdatedPullRequests(t.Context(), nil, c, "renovatebot", "renovate", 10, nil)
+			return len(r), cursor, err
+		},
+	}
+
+	for field, fn := range list {
+		for _, hasNextPage := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s hasNextPage=%t", field, hasNextPage), func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(pageResponse(field, hasNextPage)))
+				}))
+				t.Cleanup(srv.Close)
+
+				count, cursor, err := fn(githubv4.NewEnterpriseClient(srv.URL, srv.Client()))
+				if err != nil {
+					t.Fatalf("failed to list: %v", err)
+				}
+
+				// the final page's results must still be returned
+				if count != 1 {
+					t.Errorf("expected 1 result, but got %d", count)
+				}
+
+				if hasNextPage && (cursor == nil || *cursor != "next") {
+					t.Errorf("expected a cursor of %q, but got %v", "next", cursor)
+				}
+				if !hasNextPage && cursor != nil {
+					t.Errorf("expected no cursor on the last page, but got %q", *cursor)
+				}
+			})
+		}
 	}
 }
