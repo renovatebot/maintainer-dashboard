@@ -61,6 +61,10 @@ func main() {
 
 	pw := progresswriter.New()
 
+	// failures are collected rather than aborting the run, so that every pass gets a chance to run, then reported by a non-zero exit code
+	var failedPullRequests []int64
+	listFailed := false
+
 	lastDBUpdateVal, err := queries.FindMostRecentlyUpdatedDiscussion(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		lastDBUpdateVal = "1970-01-01T00:00:00Z"
@@ -280,6 +284,7 @@ func main() {
 			prs, nextPRCursor, err = github.ListMostRecentlyUpdatedPullRequests(ctx, clientPair.RestClient, clientPair.GqlClient, "renovatebot", "renovate", 10, nextPRCursor)
 			if err != nil {
 				logger.Error(fmt.Sprintf("Failed to query pull request numbers: %v", err), "err", err)
+				listFailed = true
 				break
 			}
 
@@ -302,6 +307,7 @@ func main() {
 				if err := syncPullRequest(ctx, queries, clientPool, pr.Number); err != nil {
 					updateExistingPRsTracker.IncrementWithError(1)
 					logger.Error(err.Error(), "err", err)
+					failedPullRequests = append(failedPullRequests, pr.Number)
 					continue
 				}
 
@@ -309,6 +315,20 @@ func main() {
 			}
 		}
 		updateExistingPRsTracker.MarkAsDone()
+	}
+
+	// a pull request that failed once is often fine on a second attempt, i.e. a transient GitHub error
+	var stillFailing []int64
+	for _, number := range failedPullRequests {
+		if err := syncPullRequest(ctx, queries, clientPool, number); err != nil {
+			logger.Error(err.Error(), "err", err)
+			stillFailing = append(stillFailing, number)
+		}
+	}
+
+	if listFailed || len(stillFailing) > 0 {
+		logger.Error("Failed to sync all pull requests", "failedPullRequests", stillFailing, "listFailed", listFailed)
+		os.Exit(1)
 	}
 }
 
